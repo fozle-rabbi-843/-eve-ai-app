@@ -31,9 +31,21 @@ jobs:
       - name: Initialize Capacitor Android Project
         run: |
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
-          npx cap init "EVE" "com.fozlerabbi.eveai" --web-dir www
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets @capacitor-community/text-to-speech
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.fozlerabbi.eveai",
+            "appName": "EVE",
+            "webDir": "www",
+            "plugins": {
+              "CapacitorHttp": {
+                "enabled": true
+              }
+            }
+          }
+          EOF
           npx cap add android
+          npx cap sync android
 
       - name: Configure App Icon & Permissions
         run: |
@@ -44,7 +56,7 @@ jobs:
             npx capacitor-assets generate --android
           fi
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <application/' $MANIFEST
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <application/' $MANIFEST
 
       - name: Build Debug APK & Release AAB
         run: |
