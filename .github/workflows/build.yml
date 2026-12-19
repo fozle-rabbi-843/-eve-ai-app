@@ -47,7 +47,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Inject Native 1-Inch Floating Full-Body EVE with Live Camera Eye
+      - name: Inject Native 1-Inch Floating Full-Body EVE (Foreground Camera + Mic + TTS + Working Close)
         run: |
           PKG_DIR="android/app/src/main/java/com/fozlerabbi/eveai"
           mkdir -p "$PKG_DIR"
@@ -55,22 +55,30 @@ jobs:
           cat << 'EOF' > "$PKG_DIR/EveFloatingService.java"
           package com.fozlerabbi.eveai;
 
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
           import android.app.Service;
           import android.content.Intent;
+          import android.content.pm.ServiceInfo;
           import android.graphics.Color;
           import android.graphics.PixelFormat;
           import android.os.Build;
           import android.os.IBinder;
+          import android.speech.tts.TextToSpeech;
+          import android.speech.tts.UtteranceProgressListener;
           import android.view.Gravity;
           import android.view.MotionEvent;
           import android.view.View;
           import android.view.WindowManager;
+          import android.webkit.JavascriptInterface;
           import android.webkit.PermissionRequest;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.widget.FrameLayout;
           import android.widget.TextView;
+          import java.util.Locale;
 
           public class EveFloatingService extends Service {
               private WindowManager windowManager;
@@ -78,6 +86,7 @@ jobs:
               private WindowManager.LayoutParams params;
               private WebView webView;
               private TextView closeBtn;
+              private TextToSpeech nativeTts;
 
               @Override
               public IBinder onBind(Intent intent) {
@@ -86,19 +95,68 @@ jobs:
 
               @Override
               public int onStartCommand(Intent intent, int flags, int startId) {
+                  startForegroundNotification();
                   String apiKey = intent != null ? intent.getStringExtra("apiKey") : "";
                   String lang = intent != null ? intent.getStringExtra("lang") : "bn-BD";
                   if (rootLayout == null) {
+                      initNativeTts(lang);
                       createFloatingBubble(apiKey, lang);
                   }
                   return START_NOT_STICKY;
               }
 
+              private void startForegroundNotification() {
+                  String channelId = "eve_floating_channel";
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      NotificationChannel channel = new NotificationChannel(
+                              channelId, "EVE Floating Assistant", NotificationManager.IMPORTANCE_LOW);
+                      NotificationManager nm = getSystemService(NotificationManager.class);
+                      if (nm != null) nm.createNotificationChannel(channel);
+                  }
+                  Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                          ? new Notification.Builder(this, channelId)
+                          : new Notification.Builder(this);
+                  Notification notif = builder
+                          .setContentTitle("EVE Active")
+                          .setContentText("EVE is watching & listening")
+                          .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                          .build();
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      startForeground(101, notif,
+                              ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                  } else {
+                      startForeground(101, notif);
+                  }
+              }
+
+              private void initNativeTts(String lang) {
+                  nativeTts = new TextToSpeech(this, status -> {
+                      if (status == TextToSpeech.SUCCESS && nativeTts != null) {
+                          Locale loc = lang.startsWith("bn") ? new Locale("bn", "BD") : Locale.US;
+                          nativeTts.setLanguage(loc);
+                          nativeTts.setPitch(1.25f);
+                          nativeTts.setSpeechRate(1.02f);
+                          nativeTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                              @Override public void onStart(String id) {}
+                              @Override public void onError(String id) { notifySpeechDone(); }
+                              @Override public void onDone(String id) { notifySpeechDone(); }
+                          });
+                      }
+                  });
+              }
+
+              private void notifySpeechDone() {
+                  if (webView != null) {
+                      webView.post(() -> webView.evaluateJavascript("if(window.onNativeTtsDone)window.onNativeTtsDone();", null));
+                  }
+              }
+
               private void createFloatingBubble(String apiKey, String lang) {
                   windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
                   float density = getResources().getDisplayMetrics().density;
-                  int widthPx = Math.round(96 * density);
-                  int heightPx = Math.round(135 * density);
+                  int widthPx = Math.round(98 * density);
+                  int heightPx = Math.round(140 * density);
 
                   int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                           ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -132,6 +190,17 @@ jobs:
                       }
                   });
 
+                  webView.addJavascriptInterface(new Object() {
+                      @JavascriptInterface
+                      public void speakNative(String text) {
+                          if (nativeTts != null) {
+                              nativeTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "eve_utt");
+                          } else {
+                              notifySpeechDone();
+                          }
+                      }
+                  }, "EveNativeVoice");
+
                   String html = getFullBodySvgHtml(apiKey, lang);
                   webView.loadDataWithBaseURL("https://localhost", html, "text/html", "UTF-8", null);
                   rootLayout.addView(webView, new FrameLayout.LayoutParams(
@@ -139,19 +208,7 @@ jobs:
                           FrameLayout.LayoutParams.MATCH_PARENT
                   ));
 
-                  closeBtn = new TextView(this);
-                  closeBtn.setText("×");
-                  closeBtn.setTextColor(Color.WHITE);
-                  closeBtn.setTextSize(15f);
-                  closeBtn.setGravity(Gravity.CENTER);
-                  closeBtn.setBackgroundColor(Color.parseColor("#E63946"));
-                  closeBtn.setVisibility(View.GONE);
-                  int btnSize = Math.round(24 * density);
-                  FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(btnSize, btnSize);
-                  btnParams.gravity = Gravity.TOP | Gravity.END;
-                  closeBtn.setOnClickListener(v -> stopSelf());
-                  rootLayout.addView(closeBtn, btnParams);
-
+                  // ড্র্যাগ ও ট্যাপ শিল্ড (এটি closeBtn-এর নিচে থাকবে যাতে × বাটনে ক্লিক আটকে না যায়)
                   View touchShield = new View(this);
                   touchShield.setBackgroundColor(Color.TRANSPARENT);
                   touchShield.setOnTouchListener(new View.OnTouchListener() {
@@ -178,15 +235,9 @@ jobs:
                                   windowManager.updateViewLayout(rootLayout, params);
                                   return true;
                               case MotionEvent.ACTION_UP:
-                                  if (!moved) {
-                                      if (closeBtn.getVisibility() == View.VISIBLE) {
-                                          closeBtn.setVisibility(View.GONE);
-                                      } else {
-                                          closeBtn.setVisibility(View.VISIBLE);
-                                          closeBtn.postDelayed(() -> {
-                                              if (closeBtn != null) closeBtn.setVisibility(View.GONE);
-                                          }, 4000);
-                                      }
+                                  if (!moved && closeBtn != null) {
+                                      closeBtn.setVisibility(closeBtn.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                                      closeBtn.bringToFront();
                                   }
                                   return true;
                           }
@@ -197,6 +248,20 @@ jobs:
                           FrameLayout.LayoutParams.MATCH_PARENT,
                           FrameLayout.LayoutParams.MATCH_PARENT
                   ));
+
+                  // সবার উপরে লাল (×) বাটন যুক্ত করা হলো যাতে এক টাচেই কাজ করে
+                  closeBtn = new TextView(this);
+                  closeBtn.setText("×");
+                  closeBtn.setTextColor(Color.WHITE);
+                  closeBtn.setTextSize(17f);
+                  closeBtn.setGravity(Gravity.CENTER);
+                  closeBtn.setBackgroundColor(Color.parseColor("#E63946"));
+                  closeBtn.setVisibility(View.GONE);
+                  int btnSize = Math.round(28 * density);
+                  FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(btnSize, btnSize);
+                  btnParams.gravity = Gravity.TOP | Gravity.END;
+                  closeBtn.setOnClickListener(v -> stopSelf());
+                  rootLayout.addView(closeBtn, btnParams);
 
                   windowManager.addView(rootLayout, params);
               }
@@ -241,16 +306,21 @@ jobs:
                       "const SR=window.SpeechRecognition||window.webkitSpeechRecognition;" +
                       "async function startEye(){try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});const v=document.getElementById('eyeVid');v.srcObject=s;await v.play();}catch(e){}}" +
                       "function seeNow(){try{const v=document.getElementById('eyeVid'),c=document.getElementById('eyeCan');if(!v||v.readyState<2)return null;c.width=256;c.height=192;c.getContext('2d').drawImage(v,0,0,256,192);return c.toDataURL('image/jpeg',0.6).split(',')[1];}catch(e){return null;}}" +
-                      "function speakOut(t){if(!window.speechSynthesis)return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang=LANG;u.pitch=1.35;u.rate=1.05;bot.classList.add('talking');u.onend=()=>{bot.classList.remove('talking');startRec();};u.onerror=()=>{bot.classList.remove('talking');startRec();};window.speechSynthesis.speak(u);}" +
+                      "window.onNativeTtsDone=function(){bot.classList.remove('talking');startRec();};" +
+                      "function speakOut(t){bot.classList.add('talking');if(window.EveNativeVoice){window.EveNativeVoice.speakNative(t);}else{setTimeout(window.onNativeTtsDone,2000);}}" +
                       "async function askGemini(q){try{const parts=[{text:'You are EVE, a cute mini floating robot assistant watching through your camera eye. Reply sweetly in 1-2 short sentences in user language: '+q}];const img=seeNow();if(img)parts.push({inline_data:{mime_type:'image/jpeg',data:img}});const r=await fetch('https://" + apiHost + "/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(KEY),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:parts}]})});const d=await r.json();const ans=d?.candidates?.[0]?.content?.parts?.[0]?.text;if(ans){speakOut(ans.replace(/[*#_]/g,''));return;}}catch(e){}startRec();}" +
-                      "function startRec(){if(!SR)return;try{const rec=new SR();rec.lang=LANG;rec.onresult=(e)=>{const txt=e.results[0][0].transcript;if(txt)askGemini(txt);else startRec();};rec.onerror=()=>setTimeout(startRec,900);rec.onend=()=>{};rec.start();}catch(e){setTimeout(startRec,1200);}}" +
-                      "startEye(); setTimeout(()=>speakOut('আমি এখন তোমার স্ক্রিনে চলে এসেছি এবং তোমাকে দেখছি!'),600);" +
+                      "function startRec(){if(!SR)return;try{const rec=new SR();rec.lang=LANG;rec.onresult=(e)=>{const txt=e.results[0][0].transcript;if(txt)askGemini(txt);else startRec();};rec.onerror=()=>setTimeout(startRec,800);rec.onend=()=>{};rec.start();}catch(e){setTimeout(startRec,1000);}}" +
+                      "startEye(); setTimeout(()=>speakOut('আমি এখন তোমার স্ক্রিনে চলে এসেছি এবং তোমাকে দেখছি!'),700);" +
                       "</script></body></html>";
               }
 
               @Override
               public void onDestroy() {
                   super.onDestroy();
+                  if (nativeTts != null) {
+                      nativeTts.stop();
+                      nativeTts.shutdown();
+                  }
                   if (windowManager != null && rootLayout != null) {
                       windowManager.removeView(rootLayout);
                       rootLayout = null;
@@ -283,50 +353,4 @@ jobs:
                       public void start(String apiKey, String lang) {
                           runOnUiThread(() -> {
                               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(MainActivity.this)) {
-                                  Intent permIntent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                          Uri.parse("package:" + getPackageName()));
-                                  startActivity(permIntent);
-                                  return;
-                              }
-                              Intent svc = new Intent(MainActivity.this, EveFloatingService.class);
-                              svc.putExtra("apiKey", apiKey);
-                              svc.putExtra("lang", lang);
-                              startService(svc);
-                              moveTaskToBack(true);
-                          });
-                      }
-                  }, "EveFloating");
-              }
-          }
-          EOF
-
-      - name: Configure App Icon & Permissions
-        run: |
-          if [ -f "icon.png" ]; then
-            sudo apt-get update && sudo apt-get install -y imagemagick
-            mkdir -p assets
-            convert icon.png -resize 1024x1024! assets/icon.png
-            npx capacitor-assets generate --android
-          fi
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <application/' $MANIFEST
-          sed -i 's/<\/application>/    <service android:name=".EveFloatingService" android:exported="false" \/>\n    <\/application>/' $MANIFEST
-
-      - name: Build Debug APK & Release AAB
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug bundleRelease
-
-      - name: Upload EVE APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: EVE-Installer-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload Play Store AAB
-        uses: actions/upload-artifact@v4
-        with:
-          name: EVE-PlayStore-AAB
-          path: android/app/build/outputs/bundle/release/app-release.aab
-          
+                                  Intent perm
