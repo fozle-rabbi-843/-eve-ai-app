@@ -32,326 +32,41 @@ jobs:
         run: |
           npm init -y
           npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets @capacitor-community/text-to-speech
-          cat << 'EOF' > capacitor.config.json
-          {
-            "appId": "com.fozlerabbi.eveai",
-            "appName": "EVE",
-            "webDir": "www",
-            "plugins": {
-              "CapacitorHttp": {
-                "enabled": true
-              }
-            }
-          }
-          EOF
+          printf '{"appId":"com.fozlerabbi.eveai","appName":"EVE","webDir":"www","plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
           npx cap sync android
 
-      - name: Inject Native 1-Inch Floating Full-Body EVE
+      - name: Copy Native Floating Service & Permissions
         run: |
           PKG_DIR="android/app/src/main/java/com/fozlerabbi/eveai"
           mkdir -p "$PKG_DIR"
+          cp www/floating-eve/EveFloatingService.java "$PKG_DIR/"
+          cp www/floating-eve/MainActivity.java "$PKG_DIR/"
+          if [ -f "icon.png" ]; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+            mkdir -p assets
+            convert icon.png -resize 1024x1024! assets/icon.png
+            npx capacitor-assets generate --android
+          fi
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <application/' $MANIFEST
+          sed -i 's/<\/application>/    <service android:name=".EveFloatingService" android:exported="false" android:foregroundServiceType="camera|microphone" \/>\n    <\/application>/' $MANIFEST
 
-          cat << 'EOF' > "$PKG_DIR/EveFloatingService.java"
-          package com.fozlerabbi.eveai;
+      - name: Build Debug APK & Release AAB
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug bundleRelease
 
-          import android.app.Notification;
-          import android.app.NotificationChannel;
-          import android.app.NotificationManager;
-          import android.app.Service;
-          import android.content.Intent;
-          import android.content.pm.ServiceInfo;
-          import android.graphics.Color;
-          import android.graphics.PixelFormat;
-          import android.os.Build;
-          import android.os.IBinder;
-          import android.speech.tts.TextToSpeech;
-          import android.speech.tts.UtteranceProgressListener;
-          import android.view.Gravity;
-          import android.view.MotionEvent;
-          import android.view.View;
-          import android.view.WindowManager;
-          import android.webkit.JavascriptInterface;
-          import android.webkit.PermissionRequest;
-          import android.webkit.WebChromeClient;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import android.widget.FrameLayout;
-          import android.widget.TextView;
-          import java.util.Locale;
+      - name: Upload EVE APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: EVE-Installer-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
 
-          public class EveFloatingService extends Service {
-              private WindowManager windowManager;
-              private FrameLayout rootLayout;
-              private WindowManager.LayoutParams params;
-              private WebView webView;
-              private TextView closeBtn;
-              private TextToSpeech nativeTts;
-
-              @Override
-              public IBinder onBind(Intent intent) {
-                  return null;
-              }
-
-              @Override
-              public int onStartCommand(Intent intent, int flags, int startId) {
-                  startForegroundNotification();
-                  String apiKey = intent != null ? intent.getStringExtra("apiKey") : "";
-                  String lang = intent != null ? intent.getStringExtra("lang") : "bn-BD";
-                  if (rootLayout == null) {
-                      initNativeTts(lang);
-                      createFloatingBubble(apiKey, lang);
-                  }
-                  return START_NOT_STICKY;
-              }
-
-              private void startForegroundNotification() {
-                  String channelId = "eve_floating_channel";
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      NotificationChannel channel = new NotificationChannel(
-                              channelId, "EVE Floating Assistant", NotificationManager.IMPORTANCE_LOW);
-                      NotificationManager nm = getSystemService(NotificationManager.class);
-                      if (nm != null) nm.createNotificationChannel(channel);
-                  }
-                  Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                          ? new Notification.Builder(this, channelId)
-                          : new Notification.Builder(this);
-                  Notification notif = builder
-                          .setContentTitle("EVE Active")
-                          .setContentText("EVE is watching & listening")
-                          .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                          .build();
-
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                      startForeground(101, notif,
-                              ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-                  } else {
-                      startForeground(101, notif);
-                  }
-              }
-
-              private void initNativeTts(String lang) {
-                  nativeTts = new TextToSpeech(this, status -> {
-                      if (status == TextToSpeech.SUCCESS && nativeTts != null) {
-                          Locale loc = lang.startsWith("bn") ? new Locale("bn", "BD") : Locale.US;
-                          nativeTts.setLanguage(loc);
-                          nativeTts.setPitch(1.25f);
-                          nativeTts.setSpeechRate(1.02f);
-                          nativeTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                              @Override public void onStart(String id) {}
-                              @Override public void onError(String id) { notifySpeechDone(); }
-                              @Override public void onDone(String id) { notifySpeechDone(); }
-                          });
-                      }
-                  });
-              }
-
-              private void notifySpeechDone() {
-                  if (webView != null) {
-                      webView.post(() -> webView.evaluateJavascript("if(window.onNativeTtsDone)window.onNativeTtsDone();", null));
-                  }
-              }
-
-              private void createFloatingBubble(String apiKey, String lang) {
-                  windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
-                  float density = getResources().getDisplayMetrics().density;
-                  int widthPx = Math.round(98 * density);
-                  int heightPx = Math.round(140 * density);
-
-                  int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                          ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                          : WindowManager.LayoutParams.TYPE_PHONE;
-
-                  params = new WindowManager.LayoutParams(
-                          widthPx,
-                          heightPx,
-                          overlayType,
-                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                          PixelFormat.TRANSLUCENT
-                  );
-                  params.gravity = Gravity.TOP | Gravity.START;
-                  params.x = Math.round(20 * density);
-                  params.y = Math.round(180 * density);
-
-                  rootLayout = new FrameLayout(this);
-                  rootLayout.setBackgroundColor(Color.TRANSPARENT);
-
-                  webView = new WebView(this);
-                  webView.setBackgroundColor(Color.TRANSPARENT);
-                  WebSettings ws = webView.getSettings();
-                  ws.setJavaScriptEnabled(true);
-                  ws.setDomStorageEnabled(true);
-                  ws.setMediaPlaybackRequiresUserGesture(false);
-
-                  webView.setWebChromeClient(new WebChromeClient() {
-                      @Override
-                      public void onPermissionRequest(final PermissionRequest request) {
-                          request.grant(request.getResources());
-                      }
-                  });
-
-                  webView.addJavascriptInterface(new Object() {
-                      @JavascriptInterface
-                      public void speakNative(String text) {
-                          if (nativeTts != null) {
-                              nativeTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "eve_utt");
-                          } else {
-                              notifySpeechDone();
-                          }
-                      }
-                  }, "EveNativeVoice");
-
-                  String html = getFullBodySvgHtml(apiKey, lang);
-                  webView.loadDataWithBaseURL("https://localhost", html, "text/html", "UTF-8", null);
-                  rootLayout.addView(webView, new FrameLayout.LayoutParams(
-                          FrameLayout.LayoutParams.MATCH_PARENT,
-                          FrameLayout.LayoutParams.MATCH_PARENT
-                  ));
-
-                  View touchShield = new View(this);
-                  touchShield.setBackgroundColor(Color.TRANSPARENT);
-                  touchShield.setOnTouchListener(new View.OnTouchListener() {
-                      private int initX, initY;
-                      private float initTouchX, initTouchY;
-                      private boolean moved = false;
-
-                      @Override
-                      public boolean onTouch(View v, MotionEvent event) {
-                          switch (event.getAction()) {
-                              case MotionEvent.ACTION_DOWN:
-                                  initX = params.x;
-                                  initY = params.y;
-                                  initTouchX = event.getRawX();
-                                  initTouchY = event.getRawY();
-                                  moved = false;
-                                  return true;
-                              case MotionEvent.ACTION_MOVE:
-                                  int dx = Math.round(event.getRawX() - initTouchX);
-                                  int dy = Math.round(event.getRawY() - initTouchY);
-                                  if (Math.abs(dx) > 8 || Math.abs(dy) > 8) moved = true;
-                                  params.x = initX + dx;
-                                  params.y = initY + dy;
-                                  windowManager.updateViewLayout(rootLayout, params);
-                                  return true;
-                              case MotionEvent.ACTION_UP:
-                                  if (!moved && closeBtn != null) {
-                                      closeBtn.setVisibility(closeBtn.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-                                      closeBtn.bringToFront();
-                                  }
-                                  return true;
-                          }
-                          return false;
-                      }
-                  });
-                  rootLayout.addView(touchShield, new FrameLayout.LayoutParams(
-                          FrameLayout.LayoutParams.MATCH_PARENT,
-                          FrameLayout.LayoutParams.MATCH_PARENT
-                  ));
-
-                  closeBtn = new TextView(this);
-                  closeBtn.setText("×");
-                  closeBtn.setTextColor(Color.WHITE);
-                  closeBtn.setTextSize(17f);
-                  closeBtn.setGravity(Gravity.CENTER);
-                  closeBtn.setBackgroundColor(Color.parseColor("#E63946"));
-                  closeBtn.setVisibility(View.GONE);
-                  int btnSize = Math.round(28 * density);
-                  FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(btnSize, btnSize);
-                  btnParams.gravity = Gravity.TOP | Gravity.END;
-                  closeBtn.setOnClickListener(v -> stopSelf());
-                  rootLayout.addView(closeBtn, btnParams);
-
-                  windowManager.addView(rootLayout, params);
-              }
-
-              private String getFullBodySvgHtml(String apiKey, String lang) {
-                  String safeKey = apiKey.replace("\"", "").replace("'", "");
-                  String safeLang = lang.replace("\"", "").replace("'", "");
-                  String apiHost = "generativelanguage" + ".googleapis.com";
-                  return "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
-                      "<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;display:flex;justify-content:center;align-items:center;height:100vh;}" +
-                      "@keyframes floatBot{0%,100%{transform:translateY(0px);}50%{transform:translateY(-5px);}}" +
-                      "@keyframes talkMouth{0%,100%{ry:3;}50%{ry:7;}}" +
-                      ".eve-bot{width:92px;height:130px;animation:floatBot 2.6s ease-in-out infinite;filter:drop-shadow(0 4px 6px rgba(0,168,232,0.45));}" +
-                      ".talking .mouth-shape{animation:talkMouth 0.28s infinite;}" +
-                      "</style></head><body>" +
-                      "<video id='eyeVid' autoplay playsinline muted style='display:none;'></video>" +
-                      "<canvas id='eyeCan' style='display:none;'></canvas>" +
-                      "<svg id='botSvg' class='eve-bot' viewBox='0 0 180 250' fill='none'>" +
-                      "<defs>" +
-                      "<linearGradient id='shell' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='#ffffff'/><stop offset='65%' stop-color='#e6f2fa'/><stop offset='100%' stop-color='#b5cde0'/></linearGradient>" +
-                      "<radialGradient id='visor' cx='50%' cy='45%' r='55%'><stop offset='0%' stop-color='#102a43'/><stop offset='100%' stop-color='#040b14'/></radialGradient>" +
-                      "<radialGradient id='brainGlow' cx='50%' cy='50%' r='50%'><stop offset='0%' stop-color='#a8f9ff'/><stop offset='100%' stop-color='#0088cc' stop-opacity='0.35'/></radialGradient>" +
-                      "</defs>" +
-                      "<ellipse cx='90' cy='232' rx='24' ry='7' fill='#38d9ff' opacity='0.65'/>" +
-                      "<path d='M52 132 C48 182, 65 224, 90 226 C115 224, 132 182, 128 132 Z' fill='url(#shell)' stroke='#7ba2c4' stroke-width='2'/>" +
-                      "<path d='M58 148 Q70 175 64 205 M122 148 Q110 175 116 205' stroke='#38d9ff' stroke-width='2.2' stroke-linecap='round'/>" +
-                      "<path d='M42 138 C24 148, 20 182, 30 202 C36 206, 44 198, 46 184 C48 166, 48 148, 42 138 Z' fill='url(#shell)' stroke='#7ba2c4' stroke-width='2'/>" +
-                      "<path d='M138 138 C156 148, 160 182, 150 202 C144 206, 136 198, 134 184 C132 166, 132 148, 138 138 Z' fill='url(#shell)' stroke='#7ba2c4' stroke-width='2'/>" +
-                      "<rect x='74' y='120' width='32' height='14' rx='6' fill='#8cb3d4'/>" +
-                      "<ellipse cx='90' cy='74' rx='56' ry='48' fill='url(#shell)' stroke='#7ba2c4' stroke-width='2.2'/>" +
-                      "<ellipse cx='32' cy='76' rx='7' ry='16' fill='#d9ecfa' stroke='#38d9ff' stroke-width='2'/>" +
-                      "<ellipse cx='148' cy='76' rx='7' ry='16' fill='#d9ecfa' stroke='#38d9ff' stroke-width='2'/>" +
-                      "<path d='M50 42 C58 22, 122 22, 130 42 Z' fill='url(#brainGlow)' stroke='#66f2ff' stroke-width='1.5'/>" +
-                      "<rect x='46' y='48' width='88' height='54' rx='26' fill='url(#visor)' stroke='#38d9ff' stroke-width='2'/>" +
-                      "<ellipse cx='72' cy='72' rx='9' ry='11' fill='#48e5ff'/>" +
-                      "<ellipse cx='108' cy='72' rx='9' ry='11' fill='#48e5ff'/>" +
-                      "<ellipse class='mouth-shape' cx='90' cy='89' rx='8' ry='3.5' fill='#48e5ff'/>" +
-                      "</svg>" +
-                      "<script>" +
-                      "const KEY='" + safeKey + "'; const LANG='" + safeLang + "';" +
-                      "const bot=document.getElementById('botSvg');" +
-                      "const SR=window.SpeechRecognition||window.webkitSpeechRecognition;" +
-                      "async function startEye(){try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});const v=document.getElementById('eyeVid');v.srcObject=s;await v.play();}catch(e){}}" +
-                      "function seeNow(){try{const v=document.getElementById('eyeVid'),c=document.getElementById('eyeCan');if(!v||v.readyState<2)return null;c.width=256;c.height=192;c.getContext('2d').drawImage(v,0,0,256,192);return c.toDataURL('image/jpeg',0.6).split(',')[1];}catch(e){return null;}}" +
-                      "window.onNativeTtsDone=function(){bot.classList.remove('talking');startRec();};" +
-                      "function speakOut(t){bot.classList.add('talking');if(window.EveNativeVoice){window.EveNativeVoice.speakNative(t);}else{setTimeout(window.onNativeTtsDone,2000);}}" +
-                      "async function askGemini(q){try{const parts=[{text:'You are EVE, a cute mini floating robot assistant watching through your camera eye. Reply sweetly in 1-2 short sentences in user language: '+q}];const img=seeNow();if(img)parts.push({inline_data:{mime_type:'image/jpeg',data:img}});const r=await fetch('https://" + apiHost + "/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(KEY),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:parts}]})});const d=await r.json();const ans=d?.candidates?.[0]?.content?.parts?.[0]?.text;if(ans){speakOut(ans.replace(/[*#_]/g,''));return;}}catch(e){}startRec();}" +
-                      "function startRec(){if(!SR)return;try{const rec=new SR();rec.lang=LANG;rec.onresult=(e)=>{const txt=e.results[0][0].transcript;if(txt)askGemini(txt);else startRec();};rec.onerror=()=>setTimeout(startRec,800);rec.onend=()=>{};rec.start();}catch(e){setTimeout(startRec,1000);}}" +
-                      "startEye(); setTimeout(()=>speakOut('আমি এখন তোমার স্ক্রিনে চলে এসেছি এবং তোমাকে দেখছি!'),700);" +
-                      "</script></body></html>";
-              }
-
-              @Override
-              public void onDestroy() {
-                  super.onDestroy();
-                  if (nativeTts != null) {
-                      nativeTts.stop();
-                      nativeTts.shutdown();
-                  }
-                  if (windowManager != null && rootLayout != null) {
-                      windowManager.removeView(rootLayout);
-                      rootLayout = null;
-                  }
-              }
-          }
-          EOF
-
-          cat << 'EOF' > "$PKG_DIR/MainActivity.java"
-          package com.fozlerabbi.eveai;
-
-          import android.content.Intent;
-          import android.net.Uri;
-          import android.os.Build;
-          import android.os.Bundle;
-          import android.provider.Settings;
-          import android.view.WindowManager;
-          import android.webkit.JavascriptInterface;
-          import android.webkit.WebView;
-          import com.getcapacitor.BridgeActivity;
-
-          public class MainActivity extends BridgeActivity {
-              @Override
-              public void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                  WebView webView = getBridge().getWebView();
-                  webView.addJavascriptInterface(new Object() {
-                      @JavascriptInterface
-                      public void start(String apiKey, String lang) {
-                          runOnUiThread(() -> {
-                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(MainActivity.this)) {
-                                  Intent permIntent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                          Uri.parse("package:" + getPackageName()));
-                                  startActivity(permIntent);
-                      
+      - name: Upload Play Store AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: EVE-PlayStore-AAB
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          
