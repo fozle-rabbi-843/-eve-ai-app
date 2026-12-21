@@ -36,7 +36,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Copy Native Floating Service & Permissions
+      - name: Copy Native Floating Service, Start.io Ads & Permissions
         run: |
           PKG_DIR="android/app/src/main/java/com/fozlerabbi/eveai"
           mkdir -p "$PKG_DIR"
@@ -48,9 +48,15 @@ jobs:
             convert icon.png -resize 1024x1024! assets/icon.png
             npx capacitor-assets generate --android
           fi
+          
+          # Start.io SDK ডিপেন্ডেন্সি যুক্ত করা
+          APP_GRADLE="android/app/build.gradle"
+          sed -i "/dependencies {/a \    implementation 'com.startapp:inapp-sdk:5.+'" $APP_GRADLE
+          
+          # পারমিশন ও Start.io App ID (211332701) যুক্ত করা
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <application/' $MANIFEST
-          sed -i 's/<\/application>/    <service android:name=".EveFloatingService" android:exported="false" android:foregroundServiceType="camera|microphone" \/>\n    <\/application>/' $MANIFEST
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <application/' $MANIFEST
+          sed -i 's/<\/application>/    <meta-data android:name="com.startapp.sdk.APPLICATION_ID" android:value="211332701" \/>\n    <service android:name=".EveFloatingService" android:exported="false" android:foregroundServiceType="camera|microphone" \/>\n    <\/application>/' $MANIFEST
 
       - name: Build Debug APK & Release AAB
         run: |
