@@ -1,4 +1,4 @@
-name: Build Signed Release APK & AAB (EVE v1.1)
+name: Build Signed Release APK & AAB (EVE v1.2 Offline AI)
 
 on:
   push:
@@ -36,7 +36,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Copy Native Floating Service, Start.io Ads & Permissions
+      - name: Copy Native Floating Service, MediaPipe Offline AI, Start.io Ads & Permissions
         run: |
           PKG_DIR="android/app/src/main/java/com/fozlerabbi/eveai"
           mkdir -p "$PKG_DIR"
@@ -49,11 +49,11 @@ jobs:
             npx capacitor-assets generate --android
           fi
           
-          # Start.io SDK ডিপেন্ডেন্সি ও Version 2 (v1.1) যুক্ত করা
+          # Start.io SDK + Google MediaPipe GenAI (Offline LLM) ডিপেন্ডেন্সি ও Version 3 (v1.2) যুক্ত করা
           APP_GRADLE="android/app/build.gradle"
-          sed -i "/dependencies {/a \    implementation 'com.startapp:inapp-sdk:5.+'" $APP_GRADLE
-          sed -i 's/versionCode 1/versionCode 2/g' $APP_GRADLE
-          sed -i 's/versionName "1.0"/versionName "1.1"/g' $APP_GRADLE
+          sed -i "/dependencies {/a \    implementation 'com.startapp:inapp-sdk:5.+'\n    implementation 'com.google.mediapipe:tasks-genai:0.10.22'" $APP_GRADLE
+          sed -i 's/versionCode 1/versionCode 3/g' $APP_GRADLE
+          sed -i 's/versionName "1.0"/versionName "1.2"/g' $APP_GRADLE
           
           # পারমিশন ও Start.io App ID (211332701) যুক্ত করা
           MANIFEST="android/app/src/main/AndroidManifest.xml"
@@ -93,14 +93,14 @@ jobs:
             --ks-key-alias eve_key \
             --ks-pass pass:EveRelease2026 \
             --key-pass pass:EveRelease2026 \
-            --out ../EVE-v1.1-Signed-Release.apk \
+            --out ../EVE-v1.2-Signed-Release.apk \
             aligned-eve.apk
 
       - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
           name: EVE-Release-APK
-          path: EVE-v1.1-Signed-Release.apk
+          path: EVE-v1.2-Signed-Release.apk
 
       - name: Upload Play Store AAB
         uses: actions/upload-artifact@v4
