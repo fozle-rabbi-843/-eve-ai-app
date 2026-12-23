@@ -32,16 +32,18 @@ jobs:
         run: |
           npm init -y
           npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets @capacitor-community/text-to-speech
-          printf '{"appId":"com.fozlerabbi.eveai","appName":"EVE","webDir":"www","plugins":{"CapacitorHttp":{"enabled":false}}}' > capacitor.config.json
+          printf '{"appId":"com.fozlerabbi.eveassistant","appName":"EVE","webDir":"www","plugins":{"CapacitorHttp":{"enabled":false}}}' > capacitor.config.json
           npx cap add android
           npx cap sync android
 
       - name: Copy Native Floating Service, MediaPipe Offline AI, Start.io Ads & Permissions
         run: |
-          PKG_DIR="android/app/src/main/java/com/fozlerabbi/eveai"
+          PKG_DIR="android/app/src/main/java/com/fozlerabbi/eveassistant"
           mkdir -p "$PKG_DIR"
           cp www/floating-eve/EveFloatingService.java "$PKG_DIR/"
           cp www/floating-eve/MainActivity.java "$PKG_DIR/"
+          sed -i 's/com\.fozlerabbi\.eveai/com.fozlerabbi.eveassistant/g' "$PKG_DIR/EveFloatingService.java"
+          sed -i 's/com\.fozlerabbi\.eveai/com.fozlerabbi.eveassistant/g' "$PKG_DIR/MainActivity.java"
           if [ -f "icon.png" ]; then
             sudo apt-get update && sudo apt-get install -y imagemagick
             mkdir -p assets
@@ -49,10 +51,9 @@ jobs:
             npx capacitor-assets generate --android
           fi
           
-          # Start.io SDK + Google MediaPipe GenAI (Offline LLM) ডিপেন্ডেন্সি ও Version 3 (v1.2) যুক্ত করা
+          # Start.io SDK + Google MediaPipe GenAI (Offline LLM) ডিপেন্ডেন্সি ও Version 1 (v1.2) যুক্ত করা
           APP_GRADLE="android/app/build.gradle"
           sed -i "/dependencies {/a \    implementation 'com.startapp:inapp-sdk:5.+'\n    implementation 'com.google.mediapipe:tasks-genai:0.10.22'" $APP_GRADLE
-          sed -i 's/versionCode 1/versionCode 3/g' $APP_GRADLE
           sed -i 's/versionName "1.0"/versionName "1.2"/g' $APP_GRADLE
           
           # পারমিশন ও Start.io App ID (211332701) যুক্ত করা
